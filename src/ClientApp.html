@@ -1,0 +1,437 @@
+<script>
+/**
+ * Core SPA Controller & Google Apps Script RPC Bridge.
+ */
+const App = {
+  TOKEN_KEY: 'hadirku_saas_token',
+  state: {
+    token: null,
+    user: null,
+    tenant: null,
+    plan: null,
+    currentRoute: null,
+    selectedPlanCode: 'FREE',
+  },
+
+  /**
+   * Call backend apiRequest(action, payload, token) via google.script.run.
+   */
+  api(action, payload) {
+    return new Promise((resolve, reject) => {
+      if (typeof google === 'undefined' || !google.script || !google.script.run) {
+        return reject(new Error('Aplikasi harus dijalankan melalui Google Apps Script Web App.'));
+      }
+      google.script.run
+        .withSuccessHandler((rawJson) => {
+          try {
+            const res = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+            if (!res || !res.ok) {
+              if (res && res.code === 'UNAUTHORIZED') {
+                App.clearSession();
+              }
+              return reject(new Error((res && res.error) || 'Permintaan gagal diproses.'));
+            }
+            resolve(res.data);
+          } catch (e) {
+            reject(new Error('Gagal membaca respons server.'));
+          }
+        })
+        .withFailureHandler((err) => {
+          reject(new Error((err && err.message) || 'Koneksi ke server Google Apps Script gagal.'));
+        })
+        .apiRequest(action, payload || {}, App.state.token || '');
+    });
+  },
+
+  async init() {
+    const savedToken = localStorage.getItem(App.TOKEN_KEY);
+    if (savedToken) {
+      App.state.token = savedToken;
+      try {
+        const session = await App.api('auth.me');
+        App.enterApp(session);
+        return;
+      } catch (e) {
+        localStorage.removeItem(App.TOKEN_KEY);
+        App.state.token = null;
+      }
+    }
+    App.showAuthView();
+  },
+
+  async showAuthView() {
+    document.getElementById('splash-screen').classList.add('hidden');
+    document.getElementById('app-shell').classList.add('hidden');
+    document.getElementById('auth-view').classList.remove('hidden');
+
+    try {
+      const plans = await App.api('public.plans');
+      const container = document.getElementById('register-plans-list');
+      container.innerHTML = plans
+        .map(
+          (p, idx) => `
+          <label class="cursor-pointer border rounded-xl p-2.5 flex flex-col justify-between transition hover:border-indigo-400 has-[:checked]:border-indigo-600 has-[:checked]:bg-indigo-50/50">
+            <input type="radio" name="plan_code" value="${App.escape(p.plan_code)}" ${idx === 0 ? 'checked' : ''} class="hidden" />
+            <div class="font-bold text-xs text-slate-900">${App.escape(p.name)}</div>
+            <div class="text-xs font-extrabold text-indigo-700 mt-1">${p.price_monthly === 0 ? 'Gratis' : App.formatRupiah(p.price_monthly) + '/bln'}</div>
+            <div class="text-[11px] text-slate-500 mt-1">${p.max_employees} kary • ${p.max_branches} cab</div>
+          </label>`
+        )
+        .join('');
+    } catch (e) {
+      document.getElementById('register-plans-list').innerHTML =
+        '<div class="col-span-3 text-xs text-rose-500">Gagal memuat daftar paket. Pastikan setupMasterDatabase() sudah dijalankan.</div>';
+    }
+  },
+
+  switchAuthTab(tab) {
+    const loginForm = document.getElementById('login-form');
+    const regForm = document.getElementById('register-form');
+    const btnLogin = document.getElementById('tab-login-btn');
+    const btnReg = document.getElementById('tab-register-btn');
+
+    if (tab === 'login') {
+      loginForm.classList.remove('hidden');
+      regForm.classList.add('hidden');
+      btnLogin.className = 'flex-1 py-2 text-sm font-semibold rounded-lg bg-white text-indigo-700 shadow-xs transition';
+      btnReg.className = 'flex-1 py-2 text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition';
+    } else {
+      loginForm.classList.add('hidden');
+      regForm.classList.remove('hidden');
+      btnReg.className = 'flex-1 py-2 text-sm font-semibold rounded-lg bg-white text-indigo-700 shadow-xs transition';
+      btnLogin.className = 'flex-1 py-2 text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition';
+    }
+  },
+
+  async handleLogin(e) {
+    e.preventDefault();
+    const f = e.target;
+    const btn = document.getElementById('btn-login-submit');
+    App.setBtnLoading(btn, true, 'Masuk...');
+    try {
+      const session = await App.api('auth.login', {
+        email: f.email.value,
+        password: f.password.value,
+      });
+      App.toast('Selamat datang kembali, ' + session.user.full_name + '!', 'success');
+      App.enterApp(session);
+    } catch (err) {
+      App.toast(err.message, 'error');
+    } finally {
+      App.setBtnLoading(btn, false);
+    }
+  },
+
+  async handleRegisterTenant(e) {
+    e.preventDefault();
+    const f = e.target;
+    const btn = document.getElementById('btn-register-submit');
+    const selectedPlan = f.querySelector('input[name="plan_code"]:checked')?.value || 'FREE';
+    App.setBtnLoading(btn, true, 'Membuat Database Perusahaan...');
+    try {
+      const session = await App.api('auth.registerTenant', {
+        company_name: f.company_name.value,
+        full_name: f.full_name.value,
+        email: f.email.value,
+        password: f.password.value,
+        plan_code: selectedPlan,
+      });
+      App.toast('Workspace perusahaan berhasil dibuat!', 'success');
+      App.enterApp(session);
+    } catch (err) {
+      App.toast(err.message, 'error');
+    } finally {
+      App.setBtnLoading(btn, false);
+    }
+  },
+
+  enterApp(session) {
+    App.state.token = session.token;
+    App.state.user = session.user;
+    App.state.tenant = session.tenant;
+    App.state.plan = session.plan;
+    localStorage.setItem(App.TOKEN_KEY, session.token);
+
+    document.getElementById('splash-screen').classList.add('hidden');
+    document.getElementById('auth-view').classList.add('hidden');
+    document.getElementById('app-shell').classList.remove('hidden');
+
+    // Fill user & tenant headers
+    const u = session.user;
+    const t = session.tenant;
+    document.getElementById('user-fullname').textContent = u.full_name;
+    document.getElementById('user-email').textContent = u.email;
+    document.getElementById('user-avatar').textContent = (u.full_name || 'U').charAt(0).toUpperCase();
+    document.getElementById('sidebar-company').textContent = t ? t.company_name : 'Super Admin Console';
+    document.getElementById('sidebar-plan-badge').textContent = t ? `Paket ${t.plan_code} • ${t.status.toUpperCase()}` : 'PLATFORM OWNER';
+    document.getElementById('mobile-tenant-name').textContent = t ? t.company_name : 'Super Admin';
+    document.getElementById('mobile-user-role').textContent = u.role.replace('_', ' ');
+
+    // Expired subscription warning banner for Tenant Admin
+    const banner = document.getElementById('subscription-banner');
+    if (t && !t.is_subscription_active) {
+      banner.classList.remove('hidden');
+      document.getElementById('subscription-banner-text').textContent =
+        'Masa aktif langganan perusahaan Anda telah habis. Sebagian fitur operasional dibatasi hingga langganan diperpanjang.';
+    } else {
+      banner.classList.add('hidden');
+    }
+
+    App.buildSidebarNav();
+
+    // Default landing page by role
+    if (u.role === 'super_admin') {
+      App.navigate('super_overview');
+    } else if (u.role === 'tenant_admin' || u.role === 'hr') {
+      if (t && !t.is_subscription_active) {
+        App.navigate('admin_subscription');
+      } else {
+        App.navigate('admin_dashboard');
+      }
+    } else {
+      App.navigate('emp_checkin');
+    }
+  },
+
+  buildSidebarNav() {
+    const role = App.state.user.role;
+    const nav = document.getElementById('sidebar-nav');
+    const items = [];
+
+    if (role === 'super_admin') {
+      items.push(
+        { id: 'super_overview', label: 'Overview Platform', icon: '📊' },
+        { id: 'super_tenants', label: 'Manajemen Tenant', icon: '🏢' },
+        { id: 'super_plans', label: 'Paket Langganan', icon: '💎' }
+      );
+    } else {
+      if (role === 'tenant_admin' || role === 'hr') {
+        items.push(
+          { section: 'Manajemen Perusahaan' },
+          { id: 'admin_dashboard', label: 'Dashboard', icon: '📊' },
+          { id: 'admin_monitor', label: 'Monitor Harian', icon: '🛰️' },
+          { id: 'admin_employees', label: 'Karyawan', icon: '👥' },
+          { id: 'admin_org', label: 'Cabang & Shift', icon: '📍' },
+          { id: 'admin_leaves', label: 'Persetujuan Izin', icon: '📝' },
+          { id: 'admin_reports', label: 'Laporan & Export', icon: '📄' },
+          { id: 'admin_subscription', label: 'Paket & Langganan', icon: '💳' }
+        );
+      }
+      items.push(
+        { section: 'Portal Karyawan' },
+        { id: 'emp_checkin', label: 'Absensi Hari Ini', icon: '📸' },
+        { id: 'emp_history', label: 'Riwayat Absensi', icon: '🗓️' },
+        { id: 'emp_leaves', label: 'Izin / Cuti / Sakit', icon: '✉️' }
+      );
+    }
+
+    nav.innerHTML = items
+      .map((item) => {
+        if (item.section) {
+          return `<div class="px-3 pt-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">${item.section}</div>`;
+        }
+        return `<button data-route="${item.id}" onclick="App.navigate('${item.id}')" class="nav-item w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 rounded-xl transition text-left">
+          <span>${item.icon}</span><span>${item.label}</span>
+        </button>`;
+      })
+      .join('');
+  },
+
+  navigate(route) {
+    App.state.currentRoute = route;
+    App.toggleMobileMenu(false);
+
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.route === route);
+    });
+
+    switch (route) {
+      case 'emp_checkin': return EmployeeViews.renderCheckIn();
+      case 'emp_history': return EmployeeViews.renderHistory();
+      case 'emp_leaves': return EmployeeViews.renderMyLeaves();
+      case 'admin_dashboard': return AdminViews.renderDashboard();
+      case 'admin_monitor': return AdminViews.renderDailyMonitor();
+      case 'admin_employees': return AdminViews.renderEmployees();
+      case 'admin_org': return AdminViews.renderOrgSetup();
+      case 'admin_leaves': return AdminViews.renderLeaveApprovals();
+      case 'admin_reports': return AdminViews.renderReports();
+      case 'admin_subscription': return AdminViews.renderSubscription();
+      case 'super_overview': return SuperAdminViews.renderOverview();
+      case 'super_tenants': return SuperAdminViews.renderTenants();
+      case 'super_plans': return SuperAdminViews.renderPlans();
+      default: return EmployeeViews.renderCheckIn();
+    }
+  },
+
+  async logout() {
+    try {
+      await App.api('auth.logout');
+    } catch (e) {
+      // Ignore error during logout
+    }
+    App.clearSession();
+    App.toast('Anda telah keluar.', 'info');
+  },
+
+  clearSession() {
+    EmployeeViews.cleanup();
+    localStorage.removeItem(App.TOKEN_KEY);
+    App.state.token = null;
+    App.state.user = null;
+    App.state.tenant = null;
+    App.showAuthView();
+  },
+
+  openChangePasswordModal() {
+    App.openModal(
+      'Ganti Password Akun',
+      `
+      <form onsubmit="App.handleChangePassword(event)" class="space-y-3.5">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Password Lama</label>
+          <input type="password" name="old_password" required class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Password Baru (min 6 karakter)</label>
+          <input type="password" name="new_password" required minlength="6" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="App.closeModal()" class="px-4 py-2 text-sm rounded-xl bg-slate-100">Batal</button>
+          <button type="submit" id="btn-change-pwd" class="px-4 py-2 text-sm font-semibold rounded-xl bg-indigo-600 text-white">Simpan</button>
+        </div>
+      </form>
+      `
+    );
+  },
+
+  async handleChangePassword(e) {
+    e.preventDefault();
+    const f = e.target;
+    const btn = document.getElementById('btn-change-pwd');
+    App.setBtnLoading(btn, true, 'Menyimpan...');
+    try {
+      await App.api('auth.changePassword', {
+        old_password: f.old_password.value,
+        new_password: f.new_password.value,
+      });
+      App.closeModal();
+      App.toast('Password berhasil diubah.', 'success');
+    } catch (err) {
+      App.toast(err.message, 'error');
+      App.setBtnLoading(btn, false);
+    }
+  },
+
+  toggleMobileMenu(forceState) {
+    const sb = document.getElementById('sidebar');
+    if (typeof forceState === 'boolean') {
+      sb.classList.toggle('hidden', !forceState);
+      sb.classList.toggle('flex', forceState);
+    } else {
+      sb.classList.toggle('hidden');
+      sb.classList.toggle('flex');
+    }
+  },
+
+  openModal(title, html) {
+    document.getElementById('modal-title').textContent = title;
+    document.getElementById('modal-body').innerHTML = html;
+    document.getElementById('modal-backdrop').classList.remove('hidden');
+  },
+
+  closeModal() {
+    document.getElementById('modal-backdrop').classList.add('hidden');
+    document.getElementById('modal-body').innerHTML = '';
+  },
+
+  toast(message, type) {
+    const container = document.getElementById('toast-container');
+    const colors = {
+      success: 'bg-emerald-600 text-white',
+      error: 'bg-rose-600 text-white',
+      info: 'bg-slate-800 text-white',
+    };
+    const div = document.createElement('div');
+    div.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-xs font-semibold fade-in ${colors[type] || colors.info}`;
+    div.textContent = message;
+    container.appendChild(div);
+    setTimeout(() => div.remove(), 4000);
+  },
+
+  setBtnLoading(btn, isLoading, loadingText) {
+    if (!btn) return;
+    if (isLoading) {
+      btn.dataset.origHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.classList.add('opacity-75', 'cursor-not-allowed');
+      btn.innerHTML = `<span class="spinner"></span> <span>${loadingText || 'Memproses...'}</span>`;
+    } else {
+      btn.disabled = false;
+      btn.classList.remove('opacity-75', 'cursor-not-allowed');
+      if (btn.dataset.origHtml) btn.innerHTML = btn.dataset.origHtml;
+    }
+  },
+
+  renderLoading(text) {
+    return `<div class="py-16 flex flex-col items-center justify-center gap-3 text-slate-500">
+      <div class="spinner-dark"></div>
+      <div class="text-sm">${App.escape(text || 'Memuat...')}</div>
+    </div>`;
+  },
+
+  renderError(message) {
+    return `<div class="p-6 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">
+      <strong>Terjadi kesalahan:</strong> ${App.escape(message)}
+    </div>`;
+  },
+
+  leaveBadge(status) {
+    const map = {
+      pending: 'bg-amber-100 text-amber-800',
+      approved: 'bg-emerald-100 text-emerald-700',
+      rejected: 'bg-rose-100 text-rose-700',
+    };
+    return `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold uppercase ${map[status] || 'bg-slate-100'}">${App.escape(status)}</span>`;
+  },
+
+  formatRupiah(num) {
+    return 'Rp ' + (Number(num) || 0).toLocaleString('id-ID');
+  },
+
+  currentYearMonth() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  },
+
+  escape(str) {
+    return String(str === null || str === undefined ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  },
+
+  readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Gagal membaca file lampiran.'));
+      reader.readAsDataURL(file);
+    });
+  },
+
+  triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+};
+
+document.addEventListener('DOMContentLoaded', () => App.init());
+</script>

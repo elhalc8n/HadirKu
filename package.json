@@ -1,0 +1,24 @@
+{
+  "name": "absensi-saas-gas",
+  "version": "1.0.0",
+  "description": "Multi-tenant Attendance SaaS built on Google Apps Script, Google Sheets, and Google Drive",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "clasp:login": "npx @google/clasp login",
+    "clasp:create": "npx @google/clasp create --type webapp --title \"Absensi SaaS\" --rootDir src",
+    "clasp:push": "npx @google/clasp push",
+    "clasp:push:watch": "npx @google/clasp push --watch",
+    "clasp:pull": "npx @google/clasp pull",
+    "clasp:open": "npx @google/clasp open",
+    "clasp:deploy": "npx @google/clasp deploy --description \"Production release\"",
+    "clasp:logs": "npx @google/clasp logs"
+  },
+  "devDependencies": {
+    "@google/clasp": "^2.4.2",
+    "@types/google-apps-script": "^1.0.91"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

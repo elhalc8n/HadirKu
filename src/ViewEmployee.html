@@ -1,0 +1,500 @@
+<script>
+/**
+ * Employee Portal Views:
+ * 1. Check-in / Check-out with Live GPS Geofencing & Webcam Selfie
+ * 2. Monthly Attendance History
+ * 3. Leave / Permission / Sick Requests
+ */
+const EmployeeViews = {
+  _clockTimer: null,
+  _mediaStream: null,
+  _capturedSelfie: '',
+  _gps: { lat: null, lng: null, accuracy: null, distance: null },
+  _todayData: null,
+
+  cleanup() {
+    if (EmployeeViews._clockTimer) {
+      clearInterval(EmployeeViews._clockTimer);
+      EmployeeViews._clockTimer = null;
+    }
+    EmployeeViews.stopCamera();
+  },
+
+  stopCamera() {
+    if (EmployeeViews._mediaStream) {
+      EmployeeViews._mediaStream.getTracks().forEach((t) => t.stop());
+      EmployeeViews._mediaStream = null;
+    }
+  },
+
+  async renderCheckIn() {
+    EmployeeViews.cleanup();
+    EmployeeViews._capturedSelfie = '';
+    const el = document.getElementById('page-content');
+    el.innerHTML = App.renderLoading('Memuat status absensi hari ini...');
+
+    try {
+      const data = await App.api('attendance.today');
+      EmployeeViews._todayData = data;
+      const att = data.attendance;
+      const checkedIn = Boolean(att && att.check_in_time);
+      const checkedOut = Boolean(att && att.check_out_time);
+
+      el.innerHTML = `
+        <div class="mb-6">
+          <h1 class="text-2xl font-bold text-slate-900">Absensi Hari Ini</h1>
+          <p class="text-sm text-slate-500">${App.escape(data.employee.full_name)} &bull; ${App.escape(data.employee.position || 'Karyawan')} &bull; Shift: <strong>${App.escape(data.shift ? `${data.shift.name} (${data.shift.start_time} - ${data.shift.end_time})` : '-')}</strong></p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <!-- Left: Clock + Action -->
+          <div class="lg:col-span-2 space-y-5">
+            <div class="bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-2xl p-6 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <div class="text-xs uppercase tracking-wider text-indigo-200 font-semibold">${App.escape(data.today)}</div>
+                <div id="live-clock" class="text-4xl font-extrabold tracking-tight mt-1">--:--:--</div>
+                <div class="text-xs text-indigo-100 mt-1">Zona Waktu: ${App.escape(data.timezone)}</div>
+              </div>
+              <div class="flex gap-3">
+                <div class="bg-white/15 rounded-xl px-4 py-2.5 text-center min-w-[96px]">
+                  <div class="text-[11px] text-indigo-100">Masuk</div>
+                  <div class="font-bold text-base">${checkedIn ? App.escape(att.check_in_time) : '--:--'}</div>
+                </div>
+                <div class="bg-white/15 rounded-xl px-4 py-2.5 text-center min-w-[96px]">
+                  <div class="text-[11px] text-indigo-100">Pulang</div>
+                  <div class="font-bold text-base">${checkedOut ? App.escape(att.check_out_time) : '--:--'}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- GPS Geofence Card -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5">
+              <div class="flex items-center justify-between gap-3 mb-3">
+                <div>
+                  <h2 class="font-bold text-slate-900 text-sm">Lokasi GPS & Geofencing</h2>
+                  <p class="text-xs text-slate-500">Cabang: <strong>${App.escape(data.branch ? data.branch.name : '-')}</strong> (Radius maks: ${data.branch ? data.branch.radius_meters : 0}m) ${data.settings.require_geofence ? '<span class="text-rose-600 font-semibold">*Wajib</span>' : '<span class="text-slate-400">(Opsional)</span>'}</p>
+                </div>
+                <button onclick="EmployeeViews.detectGps()" class="px-3 py-1.5 text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg transition">
+                  Refresh GPS
+                </button>
+              </div>
+              <div id="gps-status-box" class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                Mendeteksi lokasi GPS Anda...
+              </div>
+            </div>
+
+            <!-- Selfie Camera Card -->
+            ${!checkedOut ? `
+            <div class="bg-white rounded-2xl border border-slate-200 p-5">
+              <div class="flex items-center justify-between mb-3">
+                <div>
+                  <h2 class="font-bold text-slate-900 text-sm">Foto Selfie Verifikasi</h2>
+                  <p class="text-xs text-slate-500">Foto disimpan otomatis ke Google Drive perusahaan ${data.settings.require_selfie ? '<span class="text-rose-600 font-semibold">*Wajib</span>' : '<span class="text-slate-400">(Opsional)</span>'}</p>
+                </div>
+                <div class="flex gap-2">
+                  <button onclick="EmployeeViews.startCamera()" class="px-3 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg">Buka Kamera</button>
+                  <button onclick="EmployeeViews.captureSelfie()" class="px-3 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg">Ambil Foto</button>
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                <div class="bg-slate-900 rounded-xl overflow-hidden aspect-video flex items-center justify-center relative">
+                  <video id="selfie-video" autoplay playsinline muted class="w-full h-full object-cover hidden"></video>
+                  <div id="camera-placeholder" class="text-xs text-slate-400 text-center p-4">Klik "Buka Kamera" untuk mengaktifkan kamera depan</div>
+                </div>
+                <div class="bg-slate-50 border border-dashed border-slate-300 rounded-xl overflow-hidden aspect-video flex items-center justify-center">
+                  <img id="selfie-preview" class="w-full h-full object-cover hidden" alt="Preview Selfie" />
+                  <div id="selfie-empty" class="text-xs text-slate-400 text-center p-4">Belum ada foto selfie diambil</div>
+                </div>
+              </div>
+              <canvas id="selfie-canvas" class="hidden"></canvas>
+            </div>
+            ` : ''}
+
+            <!-- Check-in / Check-out Buttons -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5">
+              ${checkedOut ? `
+                <div class="text-center py-4">
+                  <div class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-emerald-50 text-emerald-700 font-semibold text-sm">
+                    Absensi hari ini sudah lengkap! Durasi kerja: ${att.work_duration_min || 0} menit.
+                  </div>
+                </div>
+              ` : `
+                <div class="mb-4">
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Catatan (opsional)</label>
+                  <input type="text" id="attendance-notes" placeholder="Contoh: WFO / Kunjungan klien..."
+                    class="w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 focus:border-indigo-500 outline-none" />
+                </div>
+                <div class="flex flex-col sm:flex-row gap-3">
+                  ${!checkedIn ? `
+                    <button id="btn-checkin" onclick="EmployeeViews.submitAttendance('in')" class="flex-1 py-3 px-5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-sm transition flex items-center justify-center gap-2">
+                      Absen Masuk (Check-In)
+                    </button>
+                  ` : `
+                    <button id="btn-checkout" onclick="EmployeeViews.submitAttendance('out')" class="flex-1 py-3 px-5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-sm transition flex items-center justify-center gap-2">
+                      Absen Pulang (Check-Out)
+                    </button>
+                  `}
+                </div>
+              `}
+            </div>
+          </div>
+
+          <!-- Right: Today Summary -->
+          <div class="space-y-5">
+            <div class="bg-white rounded-2xl border border-slate-200 p-5">
+              <h3 class="font-bold text-slate-900 text-sm mb-3">Ringkasan Hari Ini</h3>
+              ${att ? `
+                <dl class="space-y-2.5 text-sm">
+                  <div class="flex justify-between"><dt class="text-slate-500">Status</dt><dd>${att.check_in_status === 'late' ? `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">Terlambat ${att.late_minutes}m</span>` : `<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">Tepat Waktu</span>`}</dd></div>
+                  <div class="flex justify-between"><dt class="text-slate-500">Jam Masuk</dt><dd class="font-semibold">${App.escape(att.check_in_time)}</dd></div>
+                  <div class="flex justify-between"><dt class="text-slate-500">Jarak Masuk</dt><dd>${att.check_in_distance_m !== '' ? att.check_in_distance_m + ' m' : '-'}</dd></div>
+                  <div class="flex justify-between"><dt class="text-slate-500">Jam Pulang</dt><dd class="font-semibold">${App.escape(att.check_out_time || '-')}</dd></div>
+                  <div class="flex justify-between"><dt class="text-slate-500">Durasi Kerja</dt><dd>${att.work_duration_min ? (att.work_duration_min / 60).toFixed(1) + ' jam' : '-'}</dd></div>
+                </dl>
+                <div class="mt-4 flex gap-2">
+                  ${att.check_in_selfie_url ? `<a href="${att.check_in_selfie_url}" target="_blank" class="flex-1 text-center py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 rounded-lg text-slate-700">Selfie Masuk</a>` : ''}
+                  ${att.check_out_selfie_url ? `<a href="${att.check_out_selfie_url}" target="_blank" class="flex-1 text-center py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 rounded-lg text-slate-700">Selfie Pulang</a>` : ''}
+                </div>
+              ` : `
+                <p class="text-xs text-slate-500">Anda belum melakukan absen masuk hari ini. Pastikan GPS aktif dan berada dalam radius cabang Anda.</p>
+              `}
+            </div>
+          </div>
+        </div>
+      `;
+
+      // Start live clock
+      const updateClock = () => {
+        const clockEl = document.getElementById('live-clock');
+        if (!clockEl) return;
+        clockEl.textContent = new Date().toLocaleTimeString('id-ID', { hour12: false });
+      };
+      updateClock();
+      EmployeeViews._clockTimer = setInterval(updateClock, 1000);
+
+      // Detect GPS automatically
+      EmployeeViews.detectGps();
+    } catch (err) {
+      el.innerHTML = App.renderError(err.message);
+    }
+  },
+
+  detectGps() {
+    const box = document.getElementById('gps-status-box');
+    if (!box) return;
+    if (!navigator.geolocation) {
+      box.innerHTML = '<span class="text-rose-600 font-semibold">Browser Anda tidak mendukung Geolocation GPS.</span>';
+      return;
+    }
+    box.innerHTML = 'Sedang mencari koordinat GPS...';
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const acc = Math.round(pos.coords.accuracy || 0);
+        const branch = EmployeeViews._todayData && EmployeeViews._todayData.branch;
+        let dist = null;
+        let inside = true;
+        if (branch) {
+          dist = EmployeeViews._haversine(lat, lng, branch.latitude, branch.longitude);
+          inside = dist <= branch.radius_meters;
+        }
+        EmployeeViews._gps = { lat, lng, accuracy: acc, distance: dist };
+
+        const statusBadge = branch
+          ? inside
+            ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-semibold">Dalam Radius (${dist}m)</span>`
+            : `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-semibold">Di Luar Radius (${dist}m / maks ${branch.radius_meters}m)</span>`
+          : '';
+
+        box.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>Koordinat: <strong>${lat.toFixed(6)}, ${lng.toFixed(6)}</strong> (akurasi ±${acc}m)</div>
+            <div>${statusBadge}</div>
+          </div>
+        `;
+      },
+      (err) => {
+        EmployeeViews._gps = { lat: null, lng: null, accuracy: null, distance: null };
+        box.innerHTML = `<span class="text-rose-600 font-semibold">Gagal mengakses GPS: ${App.escape(err.message)}.</span> Pastikan izin lokasi aktif di browser.`;
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  },
+
+  async startCamera() {
+    try {
+      EmployeeViews.stopCamera();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+      EmployeeViews._mediaStream = stream;
+      const video = document.getElementById('selfie-video');
+      const ph = document.getElementById('camera-placeholder');
+      video.srcObject = stream;
+      video.classList.remove('hidden');
+      if (ph) ph.classList.add('hidden');
+    } catch (err) {
+      App.toast('Gagal mengakses kamera: ' + err.message, 'error');
+    }
+  },
+
+  captureSelfie() {
+    const video = document.getElementById('selfie-video');
+    const canvas = document.getElementById('selfie-canvas');
+    const preview = document.getElementById('selfie-preview');
+    const empty = document.getElementById('selfie-empty');
+
+    if (!video || !EmployeeViews._mediaStream) {
+      App.toast('Aktifkan kamera terlebih dahulu.', 'error');
+      return;
+    }
+    const maxWidth = 640;
+    const scale = Math.min(1, maxWidth / (video.videoWidth || 640));
+    canvas.width = Math.round((video.videoWidth || 640) * scale);
+    canvas.height = Math.round((video.videoHeight || 480) * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+
+    EmployeeViews._capturedSelfie = dataUrl;
+    preview.src = dataUrl;
+    preview.classList.remove('hidden');
+    if (empty) empty.classList.add('hidden');
+    App.toast('Foto selfie berhasil diambil!', 'success');
+  },
+
+  async submitAttendance(type) {
+    const btnId = type === 'in' ? 'btn-checkin' : 'btn-checkout';
+    const btn = document.getElementById(btnId);
+    const notes = (document.getElementById('attendance-notes')?.value || '').trim();
+    const settings = EmployeeViews._todayData?.settings || {};
+
+    if (settings.require_geofence && (EmployeeViews._gps.lat === null || EmployeeViews._gps.lng === null)) {
+      App.toast('Lokasi GPS belum terdeteksi. Klik Refresh GPS terlebih dahulu.', 'error');
+      return;
+    }
+    if (settings.require_selfie && !EmployeeViews._capturedSelfie) {
+      App.toast('Foto selfie wajib diambil sebelum absen.', 'error');
+      return;
+    }
+
+    App.setBtnLoading(btn, true, type === 'in' ? 'Memproses Check-In...' : 'Memproses Check-Out...');
+    try {
+      const action = type === 'in' ? 'attendance.checkIn' : 'attendance.checkOut';
+      await App.api(action, {
+        latitude: EmployeeViews._gps.lat,
+        longitude: EmployeeViews._gps.lng,
+        selfie_base64: EmployeeViews._capturedSelfie,
+        notes: notes,
+      });
+      EmployeeViews.stopCamera();
+      App.toast(type === 'in' ? 'Absen masuk berhasil dicatat!' : 'Absen pulang berhasil dicatat!', 'success');
+      EmployeeViews.renderCheckIn();
+    } catch (err) {
+      App.toast(err.message, 'error');
+      App.setBtnLoading(btn, false);
+    }
+  },
+
+  async renderHistory(selectedMonth) {
+    EmployeeViews.cleanup();
+    const month = selectedMonth || App.currentYearMonth();
+    const el = document.getElementById('page-content');
+    el.innerHTML = App.renderLoading('Memuat riwayat absensi...');
+
+    try {
+      const data = await App.api('attendance.myHistory', { month });
+      const rowsHtml = data.records
+        .map(
+          (r) => `
+          <tr class="border-b border-slate-100 hover:bg-slate-50">
+            <td class="px-4 py-3 font-medium text-slate-900">${App.escape(String(r.date).substring(0, 10))}</td>
+            <td class="px-4 py-3">${App.escape(r.check_in_time || '-')}</td>
+            <td class="px-4 py-3">${App.escape(r.check_out_time || '-')}</td>
+            <td class="px-4 py-3">${r.check_in_status === 'late' ? `<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800">Telat ${r.late_minutes}m</span>` : `<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800">Tepat Waktu</span>`}</td>
+            <td class="px-4 py-3">${r.work_duration_min ? (r.work_duration_min / 60).toFixed(1) + ' jam' : '-'}</td>
+            <td class="px-4 py-3 text-xs">
+              ${r.check_in_selfie_url ? `<a href="${r.check_in_selfie_url}" target="_blank" class="text-indigo-600 hover:underline mr-2">In</a>` : ''}
+              ${r.check_out_selfie_url ? `<a href="${r.check_out_selfie_url}" target="_blank" class="text-indigo-600 hover:underline">Out</a>` : ''}
+            </td>
+          </tr>`
+        )
+        .join('');
+
+      el.innerHTML = `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+          <div>
+            <h1 class="text-2xl font-bold text-slate-900">Riwayat Absensi Saya</h1>
+            <p class="text-sm text-slate-500">Catatan kehadiran bulanan Anda</p>
+          </div>
+          <input type="month" value="${month}" onchange="EmployeeViews.renderHistory(this.value)"
+            class="px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-xl shadow-xs" />
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-3">Tanggal</th>
+                  <th class="px-4 py-3">Masuk</th>
+                  <th class="px-4 py-3">Pulang</th>
+                  <th class="px-4 py-3">Status</th>
+                  <th class="px-4 py-3">Durasi</th>
+                  <th class="px-4 py-3">Selfie</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml || '<tr><td colspan="6" class="px-4 py-8 text-center text-slate-400">Belum ada data absensi di bulan ini.</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      el.innerHTML = App.renderError(err.message);
+    }
+  },
+
+  async renderMyLeaves() {
+    EmployeeViews.cleanup();
+    const el = document.getElementById('page-content');
+    el.innerHTML = App.renderLoading('Memuat data pengajuan izin/cuti...');
+
+    try {
+      const list = await App.api('leave.list', { mine_only: true });
+      const rowsHtml = list
+        .map(
+          (l) => `
+          <tr class="border-b border-slate-100">
+            <td class="px-4 py-3 font-semibold uppercase text-xs">${App.escape(l.type)}</td>
+            <td class="px-4 py-3">${App.escape(String(l.start_date).substring(0, 10))} s/d ${App.escape(String(l.end_date).substring(0, 10))} (${l.total_days} hr)</td>
+            <td class="px-4 py-3 text-slate-600">${App.escape(l.reason)}</td>
+            <td class="px-4 py-3">${App.leaveBadge(l.status)}</td>
+            <td class="px-4 py-3 text-xs text-slate-500">${App.escape(l.review_note || '-')}</td>
+          </tr>`
+        )
+        .join('');
+
+      el.innerHTML = `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+          <div>
+            <h1 class="text-2xl font-bold text-slate-900">Pengajuan Izin, Cuti & Sakit</h1>
+            <p class="text-sm text-slate-500">Ajukan ketidakhadiran dan pantau status persetujuan HR/Admin</p>
+          </div>
+          <button onclick="EmployeeViews.openSubmitLeaveModal()" class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl shadow-xs">
+            + Buat Pengajuan Baru
+          </button>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-3">Jenis</th>
+                  <th class="px-4 py-3">Periode</th>
+                  <th class="px-4 py-3">Alasan</th>
+                  <th class="px-4 py-3">Status</th>
+                  <th class="px-4 py-3">Catatan Reviewer</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml || '<tr><td colspan="5" class="px-4 py-8 text-center text-slate-400">Belum ada pengajuan izin/cuti.</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      el.innerHTML = App.renderError(err.message);
+    }
+  },
+
+  openSubmitLeaveModal() {
+    const today = new Date().toISOString().substring(0, 10);
+    App.openModal(
+      'Pengajuan Izin / Cuti / Sakit',
+      `
+      <form onsubmit="EmployeeViews.handleSubmitLeave(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Jenis Pengajuan</label>
+          <select name="type" required class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200">
+            <option value="izin">Izin</option>
+            <option value="cuti">Cuti Tahunan</option>
+            <option value="sakit">Sakit</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal Mulai</label>
+            <input type="date" name="start_date" value="${today}" required class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal Selesai</label>
+            <input type="date" name="end_date" value="${today}" required class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Alasan</label>
+          <textarea name="reason" rows="3" required placeholder="Jelaskan alasan pengajuan Anda..." class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200"></textarea>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Lampiran Bukti (opsional, maks 2MB)</label>
+          <input type="file" name="attachment" accept="image/*,.pdf" class="w-full text-xs text-slate-600" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="App.closeModal()" class="px-4 py-2 text-sm rounded-xl bg-slate-100 text-slate-700">Batal</button>
+          <button type="submit" id="btn-submit-leave" class="px-4 py-2 text-sm font-semibold rounded-xl bg-indigo-600 text-white hover:bg-indigo-700">Kirim Pengajuan</button>
+        </div>
+      </form>
+      `
+    );
+  },
+
+  async handleSubmitLeave(e) {
+    e.preventDefault();
+    const form = e.target;
+    const btn = document.getElementById('btn-submit-leave');
+    const fileInput = form.querySelector('input[name="attachment"]');
+    let attachmentBase64 = '';
+    let attachmentName = '';
+
+    if (fileInput && fileInput.files && fileInput.files[0]) {
+      const file = fileInput.files[0];
+      if (file.size > 2 * 1024 * 1024) {
+        App.toast('Ukuran lampiran maksimal 2MB.', 'error');
+        return;
+      }
+      attachmentName = file.name;
+      attachmentBase64 = await App.readFileAsDataUrl(file);
+    }
+
+    App.setBtnLoading(btn, true, 'Mengirim...');
+    try {
+      await App.api('leave.submit', {
+        type: form.type.value,
+        start_date: form.start_date.value,
+        end_date: form.end_date.value,
+        reason: form.reason.value,
+        attachment_name: attachmentName,
+        attachment_base64: attachmentBase64,
+      });
+      App.closeModal();
+      App.toast('Pengajuan berhasil dikirim!', 'success');
+      EmployeeViews.renderMyLeaves();
+    } catch (err) {
+      App.toast(err.message, 'error');
+      App.setBtnLoading(btn, false);
+    }
+  },
+
+  _haversine(lat1, lng1, lat2, lng2) {
+    const R = 6371000;
+    const toRad = (d) => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+  },
+};
+</script>

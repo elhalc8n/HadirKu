@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title><?= appName ?></title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#eef2ff',
+              100: '#e0e7ff',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+              900: '#312e81',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <?!= include('Styles'); ?>
+</head>
+<body class="min-h-screen antialiased text-slate-800">
+  <!-- Global Toast Container -->
+  <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full px-4 sm:px-0 pointer-events-none"></div>
+
+  <!-- Global Modal Container -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div id="modal-box" class="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto fade-in">
+      <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 sticky top-0 bg-white z-10">
+        <h3 id="modal-title" class="text-lg font-bold text-slate-900">Modal</h3>
+        <button onclick="App.closeModal()" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="modal-body" class="p-6"></div>
+    </div>
+  </div>
+
+  <!-- Initial Splash Loader -->
+  <div id="splash-screen" class="min-h-screen flex flex-col items-center justify-center gap-3">
+    <div class="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-extrabold text-xl shadow-lg">H</div>
+    <div class="spinner-dark"></div>
+    <p class="text-sm text-slate-500">Memuat <?= appName ?>...</p>
+  </div>
+
+  <!-- AUTH / SAAS ONBOARDING VIEW -->
+  <div id="auth-view" class="hidden min-h-screen bg-gradient-to-br from-indigo-50 via-white to-slate-100 flex items-center justify-center p-4">
+    <div class="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-5 bg-white rounded-3xl shadow-xl border border-slate-100 overflow-hidden fade-in">
+      <!-- Left Hero -->
+      <div class="lg:col-span-2 bg-indigo-700 text-white p-8 flex flex-col justify-between">
+        <div>
+          <div class="flex items-center gap-3 mb-8">
+            <div class="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center font-extrabold text-lg">H</div>
+            <div>
+              <div class="font-bold text-lg leading-tight"><?= appName ?></div>
+              <div class="text-xs text-indigo-200">Cloud Attendance SaaS</div>
+            </div>
+          </div>
+          <h1 class="text-2xl font-bold leading-snug mb-3">Absensi Modern Berbasis Google Workspace</h1>
+          <p class="text-sm text-indigo-100 leading-relaxed">
+            Multi-tenant terisolasi per perusahaan, validasi GPS Geofencing, foto selfie Google Drive, pengajuan izin/cuti, hingga export PDF & CSV otomatis.
+          </p>
+        </div>
+        <ul class="mt-8 space-y-2.5 text-xs text-indigo-100">
+          <li class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span> Database Google Sheet otomatis per perusahaan</li>
+          <li class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span> Geofencing radius cabang & kamera selfie</li>
+          <li class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span> Laporan rekap bulanan siap cetak PDF / CSV</li>
+        </ul>
+      </div>
+
+      <!-- Right Forms -->
+      <div class="lg:col-span-3 p-6 sm:p-8">
+        <div class="flex gap-2 p-1 bg-slate-100 rounded-xl mb-6">
+          <button id="tab-login-btn" onclick="App.switchAuthTab('login')" class="flex-1 py-2 text-sm font-semibold rounded-lg bg-white text-indigo-700 shadow-xs transition">Masuk</button>
+          <button id="tab-register-btn" onclick="App.switchAuthTab('register')" class="flex-1 py-2 text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition">Daftar Perusahaan</button>
+        </div>
+
+        <!-- Login Form -->
+        <form id="login-form" onsubmit="App.handleLogin(event)" class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1.5">Email</label>
+            <input type="email" name="email" required placeholder="nama@perusahaan.com"
+              class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1.5">Password</label>
+            <input type="password" name="password" required placeholder="Masukkan password"
+              class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none" />
+          </div>
+          <button type="submit" id="btn-login-submit" class="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm rounded-xl shadow-sm transition flex items-center justify-center gap-2">
+            Masuk ke Dashboard
+          </button>
+        </form>
+
+        <!-- Register Tenant Form -->
+        <form id="register-form" onsubmit="App.handleRegisterTenant(event)" class="hidden space-y-3.5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nama Perusahaan</label>
+              <input type="text" name="company_name" required placeholder="PT Maju Jaya"
+                class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:border-indigo-500 outline-none" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nama Admin / Owner</label>
+              <input type="text" name="full_name" required placeholder="Budi Santoso"
+                class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:border-indigo-500 outline-none" />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Email Admin</label>
+              <input type="email" name="email" required placeholder="admin@majujaya.com"
+                class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:border-indigo-500 outline-none" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Password (min. 6 karakter)</label>
+              <input type="password" name="password" required minlength="6" placeholder="••••••"
+                class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:border-indigo-500 outline-none" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1.5">Pilih Paket Langganan</label>
+            <div id="register-plans-list" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div class="text-xs text-slate-400">Memuat paket...</div>
+            </div>
+          </div>
+          <button type="submit" id="btn-register-submit" class="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm rounded-xl shadow-sm transition flex items-center justify-center gap-2">
+            Buat Workspace Perusahaan
+          </button>
+          <p class="text-[11px] text-slate-400 text-center">
+            Spreadsheet database & folder Google Drive perusahaan akan dibuat otomatis dalam beberapa detik.
+          </p>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN APP SHELL -->
+  <div id="app-shell" class="hidden min-h-screen flex flex-col lg:flex-row">
+    <!-- Mobile Top Bar -->
+    <header class="lg:hidden bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between sticky top-0 z-30">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-sm">H</div>
+        <div>
+          <div id="mobile-tenant-name" class="font-bold text-sm text-slate-900 leading-tight"><?= appName ?></div>
+          <div id="mobile-user-role" class="text-[11px] text-slate-500"></div>
+        </div>
+      </div>
+      <button onclick="App.toggleMobileMenu()" class="p-2 rounded-lg text-slate-600 hover:bg-slate-100">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+    </header>
+
+    <!-- Sidebar -->
+    <aside id="sidebar" class="hidden lg:flex lg:flex-col lg:w-64 bg-white border-r border-slate-200 fixed lg:sticky top-0 inset-y-0 left-0 z-30 w-64 h-screen">
+      <div class="px-5 py-5 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-extrabold shrink-0">H</div>
+          <div class="min-w-0">
+            <div id="sidebar-company" class="font-bold text-sm text-slate-900 truncate"><?= appName ?></div>
+            <div id="sidebar-plan-badge" class="text-[11px] text-indigo-600 font-semibold"></div>
+          </div>
+        </div>
+        <button onclick="App.toggleMobileMenu(false)" class="lg:hidden text-slate-400 p-1">✕</button>
+      </div>
+
+      <nav id="sidebar-nav" class="flex-1 overflow-y-auto p-3 space-y-1"></nav>
+
+      <div class="p-4 border-t border-slate-100">
+        <div class="flex items-center gap-3 mb-3">
+          <div id="user-avatar" class="w-9 h-9 rounded-full bg-indigo-100 text-indigo-700 font-bold text-sm flex items-center justify-center shrink-0">U</div>
+          <div class="min-w-0 flex-1">
+            <div id="user-fullname" class="text-sm font-semibold text-slate-900 truncate">-</div>
+            <div id="user-email" class="text-xs text-slate-500 truncate">-</div>
+          </div>
+        </div>
+        <div class="flex gap-2">
+          <button onclick="App.openChangePasswordModal()" class="flex-1 py-1.5 px-2.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition">Password</button>
+          <button onclick="App.logout()" class="flex-1 py-1.5 px-2.5 text-xs font-medium text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition">Keluar</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Content Area -->
+    <main class="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+      <div id="subscription-banner" class="hidden mb-5 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-sm flex items-center justify-between gap-3">
+        <span id="subscription-banner-text"></span>
+      </div>
+      <div id="page-content" class="fade-in"></div>
+    </main>
+  </div>
+
+  <?!= include('ViewEmployee'); ?>
+  <?!= include('ViewAdmin'); ?>
+  <?!= include('ViewSuperAdmin'); ?>
+  <?!= include('ClientApp'); ?>
+</body>
+</html>

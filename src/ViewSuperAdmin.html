@@ -1,0 +1,343 @@
+<script>
+/**
+ * Super Admin Console Views:
+ * 1. Platform SaaS Overview (Tenants, Users, MRR, Recent Billing)
+ * 2. Tenant Management (Upgrade Plan, Extend Expiry, Suspend/Activate)
+ * 3. Subscription Plan Management
+ */
+const SuperAdminViews = {
+  _plansCache: [],
+
+  async renderOverview() {
+    EmployeeViews.cleanup();
+    const el = document.getElementById('page-content');
+    el.innerHTML = App.renderLoading('Memuat statistik platform SaaS...');
+
+    try {
+      const stats = await App.api('super.stats');
+      const logs = stats.recent_billing_logs
+        .map(
+          (l) => `
+          <tr class="border-b border-slate-100 text-xs">
+            <td class="px-4 py-2.5">${App.escape(String(l.created_at).substring(0, 16).replace('T', ' '))}</td>
+            <td class="px-4 py-2.5 font-mono">${App.escape(l.tenant_id)}</td>
+            <td class="px-4 py-2.5 font-semibold">${App.escape(l.plan_code)}</td>
+            <td class="px-4 py-2.5">${App.escape(l.action)}</td>
+            <td class="px-4 py-2.5 font-semibold">${App.formatRupiah(l.amount)}</td>
+            <td class="px-4 py-2.5 text-slate-500">${App.escape(l.notes)}</td>
+          </tr>`
+        )
+        .join('');
+
+      el.innerHTML = `
+        <div class="mb-6">
+          <h1 class="text-2xl font-bold text-slate-900">Super Admin — Platform SaaS</h1>
+          <p class="text-sm text-slate-500">Ringkasan seluruh perusahaan (tenant) yang terdaftar di platform</p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5">
+            <div class="text-xs font-semibold text-slate-500">Total Tenant</div>
+            <div class="text-3xl font-extrabold text-slate-900 mt-1">${stats.total_tenants}</div>
+            <div class="text-xs text-slate-500 mt-2">Aktif: ${stats.active_tenants} &bull; Trial: ${stats.trial_tenants}</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-5">
+            <div class="text-xs font-semibold text-slate-500">Expired / Suspended</div>
+            <div class="text-3xl font-extrabold text-rose-600 mt-1">${stats.expired_tenants} / ${stats.suspended_tenants}</div>
+            <div class="text-xs text-slate-500 mt-2">Perlu perpanjangan / ditangguhkan</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-5">
+            <div class="text-xs font-semibold text-slate-500">Total Pengguna</div>
+            <div class="text-3xl font-extrabold text-indigo-600 mt-1">${stats.total_users}</div>
+            <div class="text-xs text-slate-500 mt-2">Akun admin, HR & karyawan</div>
+          </div>
+          <div class="bg-white rounded-2xl border border-slate-200 p-5">
+            <div class="text-xs font-semibold text-slate-500">Estimasi MRR</div>
+            <div class="text-3xl font-extrabold text-emerald-600 mt-1">${App.formatRupiah(stats.estimated_mrr)}</div>
+            <div class="text-xs text-slate-500 mt-2">Dari tenant berbayar aktif</div>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div class="px-5 py-3.5 border-b border-slate-100 font-bold text-sm text-slate-900">Aktivitas Billing Terbaru</div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left">
+              <thead class="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
+                <tr><th class="px-4 py-2.5">Waktu</th><th class="px-4 py-2.5">Tenant ID</th><th class="px-4 py-2.5">Paket</th><th class="px-4 py-2.5">Aksi</th><th class="px-4 py-2.5">Nominal</th><th class="px-4 py-2.5">Catatan</th></tr>
+              </thead>
+              <tbody>${logs || '<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-slate-400">Belum ada log billing.</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      el.innerHTML = App.renderError(err.message);
+    }
+  },
+
+  async renderTenants() {
+    EmployeeViews.cleanup();
+    const el = document.getElementById('page-content');
+    el.innerHTML = App.renderLoading('Memuat daftar perusahaan...');
+
+    try {
+      const [tenants, plans] = await Promise.all([
+        App.api('super.listTenants'),
+        App.api('super.listPlans'),
+      ]);
+      SuperAdminViews._plansCache = plans;
+
+      const statusBadge = (s) => {
+        const m = {
+          active: 'bg-emerald-100 text-emerald-700',
+          trial: 'bg-sky-100 text-sky-700',
+          expired: 'bg-amber-100 text-amber-800',
+          suspended: 'bg-rose-100 text-rose-700',
+        };
+        return `<span class="px-2 py-0.5 rounded-full text-xs font-semibold uppercase ${m[s] || 'bg-slate-100'}">${App.escape(s)}</span>`;
+      };
+
+      const rows = tenants
+        .map(
+          (t) => `
+          <tr class="border-b border-slate-100 hover:bg-slate-50">
+            <td class="px-4 py-3">
+              <div class="font-bold text-slate-900">${App.escape(t.company_name)}</div>
+              <div class="text-xs text-slate-500 font-mono">${App.escape(t.tenant_id)} &bull; ${App.escape(t.owner_email)}</div>
+            </td>
+            <td class="px-4 py-3 font-semibold text-indigo-700">${App.escape(t.plan_code)}</td>
+            <td class="px-4 py-3">${statusBadge(t.status)}</td>
+            <td class="px-4 py-3 text-xs">${t.active_users} / ${t.max_employees} user<br><span class="text-slate-400">Maks ${t.max_branches} cabang</span></td>
+            <td class="px-4 py-3 text-xs">${t.expires_at ? App.escape(String(t.expires_at).substring(0, 10)) : '-'}</td>
+            <td class="px-4 py-3 text-right">
+              <button onclick='SuperAdminViews.openManageTenantModal(${JSON.stringify(t).replace(/'/g, "&#39;")})' class="px-3 py-1.5 text-xs font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg">Kelola</button>
+            </td>
+          </tr>`
+        )
+        .join('');
+
+      el.innerHTML = `
+        <div class="mb-6">
+          <h1 class="text-2xl font-bold text-slate-900">Manajemen Tenant (Perusahaan)</h1>
+          <p class="text-sm text-slate-500">Upgrade paket, perpanjang masa aktif, atau tangguhkan akses tenant</p>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th class="px-4 py-3">Perusahaan</th>
+                  <th class="px-4 py-3">Paket</th>
+                  <th class="px-4 py-3">Status</th>
+                  <th class="px-4 py-3">Kuota</th>
+                  <th class="px-4 py-3">Expired</th>
+                  <th class="px-4 py-3 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody>${rows || '<tr><td colspan="6" class="px-4 py-8 text-center text-slate-400">Belum ada tenant terdaftar.</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      el.innerHTML = App.renderError(err.message);
+    }
+  },
+
+  openManageTenantModal(t) {
+    const planOpts = SuperAdminViews._plansCache
+      .map(
+        (p) =>
+          `<option value="${p.plan_code}" ${p.plan_code === t.plan_code ? 'selected' : ''}>${App.escape(p.name)} (${App.formatRupiah(p.price_monthly)}/bln)</option>`
+      )
+      .join('');
+
+    App.openModal(
+      `Kelola Langganan — ${t.company_name}`,
+      `
+      <form onsubmit="SuperAdminViews.handleUpdateTenant(event)" class="space-y-3.5">
+        <input type="hidden" name="tenant_id" value="${t.tenant_id}" />
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Paket Langganan</label>
+          <select name="plan_code" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200">${planOpts}</select>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Status Tenant</label>
+            <select name="status" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200">
+              <option value="active" ${t.status === 'active' ? 'selected' : ''}>Active</option>
+              <option value="trial" ${t.status === 'trial' ? 'selected' : ''}>Trial</option>
+              <option value="expired" ${t.status === 'expired' ? 'selected' : ''}>Expired</option>
+              <option value="suspended" ${t.status === 'suspended' ? 'selected' : ''}>Suspended</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Perpanjang Masa Aktif (hari)</label>
+            <input type="number" min="0" name="extend_days" value="0" placeholder="Contoh: 30" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Override Kuota Karyawan</label>
+            <input type="number" name="max_employees" placeholder="Ikuti paket" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Nominal Pembayaran (Rp)</label>
+            <input type="number" min="0" name="amount" value="0" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Catatan Billing</label>
+          <input name="notes" placeholder="Contoh: Transfer BCA INV-001" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="App.closeModal()" class="px-4 py-2 text-sm rounded-xl bg-slate-100">Batal</button>
+          <button type="submit" id="btn-update-tenant" class="px-4 py-2 text-sm font-semibold rounded-xl bg-indigo-600 text-white">Simpan Perubahan</button>
+        </div>
+      </form>
+      `
+    );
+  },
+
+  async handleUpdateTenant(e) {
+    e.preventDefault();
+    const f = e.target;
+    const btn = document.getElementById('btn-update-tenant');
+    App.setBtnLoading(btn, true, 'Menyimpan...');
+    try {
+      await App.api('super.updateTenant', {
+        tenant_id: f.tenant_id.value,
+        plan_code: f.plan_code.value,
+        status: f.status.value,
+        extend_days: Number(f.extend_days.value) || 0,
+        max_employees: f.max_employees.value,
+        amount: Number(f.amount.value) || 0,
+        notes: f.notes.value,
+      });
+      App.closeModal();
+      App.toast('Langganan tenant berhasil diperbarui.', 'success');
+      SuperAdminViews.renderTenants();
+    } catch (err) {
+      App.toast(err.message, 'error');
+      App.setBtnLoading(btn, false);
+    }
+  },
+
+  async renderPlans() {
+    EmployeeViews.cleanup();
+    const el = document.getElementById('page-content');
+    el.innerHTML = App.renderLoading('Memuat paket langganan...');
+
+    try {
+      const plans = await App.api('super.listPlans');
+      const cards = plans
+        .map(
+          (p) => `
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700">${App.escape(p.plan_code)}</span>
+                <button onclick='SuperAdminViews.openPlanModal(${JSON.stringify(p).replace(/'/g, "&#39;")})' class="text-xs font-semibold text-indigo-600 hover:underline">Edit</button>
+              </div>
+              <h3 class="text-lg font-bold text-slate-900 mt-2">${App.escape(p.name)}</h3>
+              <div class="text-2xl font-extrabold text-indigo-700 mt-1">${App.formatRupiah(p.price_monthly)}<span class="text-xs font-normal text-slate-500">/bln</span></div>
+              <p class="text-xs text-slate-500 mt-2">${App.escape(p.description)}</p>
+              <ul class="mt-3 space-y-1 text-xs text-slate-700">
+                <li>• Maks Karyawan: <strong>${p.max_employees}</strong></li>
+                <li>• Maks Cabang: <strong>${p.max_branches}</strong></li>
+                <li>• Selfie: ${p.allow_selfie ? 'Ya' : 'Tidak'} &bull; Geofence: ${p.allow_geofence ? 'Ya' : 'Tidak'} &bull; Export: ${p.allow_export ? 'Ya' : 'Tidak'}</li>
+              </ul>
+            </div>
+          </div>`
+        )
+        .join('');
+
+      el.innerHTML = `
+        <div class="flex items-center justify-between mb-6">
+          <div>
+            <h1 class="text-2xl font-bold text-slate-900">Paket Langganan SaaS</h1>
+            <p class="text-sm text-slate-500">Atur harga, kuota karyawan, dan fitur per paket</p>
+          </div>
+          <button onclick="SuperAdminViews.openPlanModal(null)" class="px-4 py-2 bg-indigo-600 text-white text-sm font-semibold rounded-xl hover:bg-indigo-700">+ Tambah Paket</button>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">${cards}</div>
+      `;
+    } catch (err) {
+      el.innerHTML = App.renderError(err.message);
+    }
+  },
+
+  openPlanModal(p) {
+    App.openModal(
+      p ? `Edit Paket ${p.plan_code}` : 'Tambah Paket Baru',
+      `
+      <form onsubmit="SuperAdminViews.handleSavePlan(event)" class="space-y-3.5">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Kode Paket</label>
+            <input name="plan_code" required ${p ? 'readonly' : ''} value="${p ? App.escape(p.plan_code) : ''}" placeholder="BUSINESS" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 uppercase read-only:bg-slate-100" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Nama Paket</label>
+            <input name="name" required value="${p ? App.escape(p.name) : ''}" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Harga/bln (Rp)</label>
+            <input type="number" min="0" name="price_monthly" value="${p ? p.price_monthly : 0}" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Maks Karyawan</label>
+            <input type="number" min="1" name="max_employees" value="${p ? p.max_employees : 25}" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Maks Cabang</label>
+            <input type="number" min="1" name="max_branches" value="${p ? p.max_branches : 2}" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Deskripsi</label>
+          <input name="description" value="${p ? App.escape(p.description) : ''}" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200" />
+        </div>
+        <div class="flex gap-4 text-xs">
+          <label class="flex items-center gap-1.5"><input type="checkbox" name="allow_selfie" ${!p || p.allow_selfie ? 'checked' : ''} /> Selfie</label>
+          <label class="flex items-center gap-1.5"><input type="checkbox" name="allow_geofence" ${!p || p.allow_geofence ? 'checked' : ''} /> Geofence</label>
+          <label class="flex items-center gap-1.5"><input type="checkbox" name="allow_export" ${!p || p.allow_export ? 'checked' : ''} /> Export PDF/CSV</label>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="App.closeModal()" class="px-4 py-2 text-sm rounded-xl bg-slate-100">Batal</button>
+          <button type="submit" id="btn-save-plan" class="px-4 py-2 text-sm font-semibold rounded-xl bg-indigo-600 text-white">Simpan Paket</button>
+        </div>
+      </form>
+      `
+    );
+  },
+
+  async handleSavePlan(e) {
+    e.preventDefault();
+    const f = e.target;
+    const btn = document.getElementById('btn-save-plan');
+    App.setBtnLoading(btn, true, 'Menyimpan...');
+    try {
+      await App.api('super.savePlan', {
+        plan_code: f.plan_code.value,
+        name: f.name.value,
+        price_monthly: Number(f.price_monthly.value),
+        max_employees: Number(f.max_employees.value),
+        max_branches: Number(f.max_branches.value),
+        description: f.description.value,
+        allow_selfie: f.allow_selfie.checked,
+        allow_geofence: f.allow_geofence.checked,
+        allow_export: f.allow_export.checked,
+      });
+      App.closeModal();
+      App.toast('Paket berhasil disimpan.', 'success');
+      SuperAdminViews.renderPlans();
+    } catch (err) {
+      App.toast(err.message, 'error');
+      App.setBtnLoading(btn, false);
+    }
+  },
+};
+</script>
